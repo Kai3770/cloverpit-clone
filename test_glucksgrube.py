@@ -753,3 +753,108 @@ def test_http_sell_and_catalog(client):
     assert r.status_code == 200 and r.get_json()["me"]["coins"] == st["me"]["coins"] + val
     assert "price_scale" in st and set(st["me"]["sabo_prices"]) == set(G.SABOTAGE)
     assert client.post("/api/lobby/%s/sell" % code, json={"id": "bogus"}, headers=h).status_code == 400
+
+
+# --------------------------------------------------------------------------- #
+# Boss-Runden & Synergien
+# --------------------------------------------------------------------------- #
+
+def test_synergy_definitions_valid():
+    allowed = {"mult", "weight", "lenmult"} | set(G.MUL_KEYS) | set(G.ADD_KEYS)
+    for sid, sy in G.SYNERGIES.items():
+        assert len(sy["needs"]) >= 2 and all(c in G.CHARMS for c in sy["needs"]), sid
+        assert set(sy["fx"]) <= allowed, sid
+    for bid, b in G.BOSSES.items():
+        assert set(b["fx"]) <= allowed, bid
+
+
+def test_synergy_only_with_full_set():
+    assert G.active_synergies({"cherry": 1, "lemon": 2}) == []
+    assert G.active_synergies({"cherry": 1, "lemon": 1, "salad": 1}) == ["orchard"]
+    without = G.compute_mods({"cherry": 1, "lemon": 1})
+    with_set = G.compute_mods({"cherry": 1, "lemon": 1, "salad": 1})
+    assert abs(with_set["mult"]["cherry"] - without["mult"]["cherry"] * 1.4 * 1.5) < 1e-9
+    assert G.compute_mods({"crown": 1, "glove": 1})["line"] > G.compute_mods({"crown": 1})["line"] * 1.25 * 1.19
+
+
+def test_synergies_in_player_view():
+    lobby = make_lobby("Ann", rounds=6)
+    to_spin(lobby)
+    a = lobby.players["ann"]
+    a.charms = {"dice": 1, "cookie": 1}
+    assert G.lobby_view(lobby, "ann")["me"]["synergies"] == ["gambler"]
+
+
+def test_boss_every_fifth_round_with_chest():
+    lobby = make_lobby("Ann", "Ben", rounds=10)
+    to_spin(lobby)
+    G.RNG = random.Random(7)
+    bosses = []
+    for _ in range(9):
+        for p in lobby.players.values():
+            p.coins = 10 ** 7
+            while p.spins_left > 0:
+                lobby.spin(p)
+        lobby.end_spin_phase()
+        if lobby.boss:
+            for row in lobby.result["rows"]:
+                assert row["paid"] and row["chest"]
+                if row["chest"].get("charm"):
+                    assert lobby.players[row["key"]].charms[row["chest"]["charm"]] >= 1
+        lobby.after_collect()
+        if lobby.phase != "shop":
+            break
+        upcoming = lobby.round + 1
+        assert (lobby.next_boss is not None) == (upcoming % G.BOSS_EVERY == 0)
+        assert (G.lobby_view(lobby, "ann")["next_boss"] or {}).get("id") == lobby.next_boss
+        lobby.end_shop()
+        if lobby.boss:
+            bosses.append(lobby.round)
+    assert bosses == [5, 10]
+
+
+def test_boss_rules_apply():
+    lobby = make_lobby("Ann", rounds=10)
+    to_spin(lobby)
+    a = lobby.players["ann"]
+    a.charms = {"spin": 3, "hat": 2, "grip": 2}
+    for bid, check in (("thief", lambda: a.spins_left <= 3),
+                       ("chains", lambda: a.holds_left == 0 and a.gambles_left == 0),
+                       ("batking", lambda: G.symbol_weights(lobby.mods_of(a), lobby.round)["wild"] == 0),
+                       ("glutton", lambda: abs(lobby.mods_of(a)["debt"] - G.compute_mods(a.charms)["debt"] * 1.5) < 1e-9
+                        and lobby.due_of(a, lobby.round, lobby.mods_of(a))
+                        == G.debt_for(lobby.round, lobby.mods_of(a)))):
+        lobby.phase = "shop"
+        lobby.next_boss = bid
+        lobby.next_event = None
+        for p in lobby.players.values():
+            p.ready = True
+        lobby.end_shop()
+        assert lobby.boss == bid and check(), bid
+
+
+def test_no_chest_without_boss_and_chest_fallback_coins():
+    lobby = make_lobby("Ann", rounds=10)
+    to_spin(lobby)
+    a = lobby.players["ann"]
+    a.coins = 10 ** 6
+    lobby.end_spin_phase()
+    assert lobby.result["rows"][0].get("chest") is None
+    lobby.round = 5
+    a.charms = {c: d["max"] for c, d in G.CHARMS.items() if d["rarity"] in ("epic", "rare")}
+    before = a.coins
+    chest = lobby.boss_chest(a)
+    assert chest.get("coins") and a.coins == before + chest["coins"]
+
+
+def test_boss_rage_late():
+    lobby = make_lobby("Ann", rounds=15)
+    to_spin(lobby)
+    a = lobby.players["ann"]
+    a.charms = {}
+    lobby.boss = "chains"
+    lobby.round = 5
+    early = lobby.mods_of(a)["debt"]
+    lobby.round = G.BOSS_RAGE_FROM
+    assert abs(lobby.mods_of(a)["debt"] - early * G.BOSS_RAGE_DEBT) < 1e-9
+    assert lobby.boss_view("chains", G.BOSS_RAGE_FROM)["rage"] and not lobby.boss_view("chains", 5)["rage"]

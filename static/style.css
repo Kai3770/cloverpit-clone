@@ -365,3 +365,15 @@ html, body { overflow-x: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .machine.mega::before, .flash-gold::after, .flash-red::after { animation-iteration-count: 1; }
 }
+
+/* ---- Boss-Runden & Synergien ---- */
+.event-box.boss { border-color: var(--red); background: linear-gradient(135deg, #4a0f1f, #1a0b2c); box-shadow: 0 0 22px #ff3b5c44; }
+.event-box.boss small { color: #ff8a9c; }
+.round-tag .ev-tag.boss { color: #ff8a9c; font-weight: 800; }
+.syn-hint { font-size: .78rem; color: var(--cyan); margin: -2px 0 2px; }
+.syn-hint.done { color: var(--lime); font-weight: 800; }
+.offer.syn-ready { outline: 2px solid var(--lime); outline-offset: 2px; }
+.syn-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 8px 0; }
+.syn-chip { font-size: .78rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--lime); color: var(--lime); background: #7cff6b14; cursor: help; }
+.feed .boss { border-color: var(--red); background: #ff3b5c12; }
+.feed .chest { border-color: var(--gold); background: #ffd23f14; }

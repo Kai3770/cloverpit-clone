@@ -80,6 +80,9 @@ REROLL_BASE = 6
 LEGENDARY_FROM = 4          # legendäre Glücksbringer erscheinen ab dem Shop nach Runde 4
 EXTRA_OFFER_FROM = 6        # ab Runde 6 gibt es 5 statt 4 Angebote
 EVENT_EVERY = 3             # jede 3. Runde ist eine Ereignis-Runde
+BOSS_EVERY = 5              # jede 5. Runde kommt ein Boss-Eintreiber
+BOSS_RAGE_FROM = 10         # ab dieser Runde will jeder Boss zusätzlich 30 % mehr
+BOSS_RAGE_DEBT = 1.3
 INTEREST_CAP = 60
 SAVE_CAP = 0.6
 
@@ -251,6 +254,47 @@ SABOTAGE = OrderedDict([
                    desc="Der Eintreiber will nächste Runde 25 % weniger von dir.")),
 ])
 
+# Synergien: wer alle Glücksbringer eines Sets besitzt, bekommt den Bonus zusätzlich (einmal)
+SYNERGIES = OrderedDict([
+    ("orchard", dict(emoji="🌳", name="Obstplantage", needs=["cherry", "lemon", "salad"],
+                     desc="🍒 und 🍋 zahlen zusätzlich ×1,5.", fx=dict(mult={"cherry": 1.5, "lemon": 1.5}))),
+    ("hotstreak", dict(emoji="☄️", name="Glückssträhne", needs=["streak", "early", "finale"],
+                       desc="Alle Gewinne ×1,25.", fx=dict(line=1.25))),
+    ("treasure", dict(emoji="🏴‍☠️", name="Schatzsucher", needs=["diamond", "map"],
+                      desc="💎 zahlen zusätzlich ×1,5 und erscheinen noch öfter.", fx=dict(mult={"diamond": 1.5}, weight={"diamond": 2}))),
+    ("sevens", dict(emoji="🎰", name="Siebenerwahn", needs=["seven", "hunter"],
+                    desc="7️⃣ erscheinen öfter und Jackpots zahlen +50 %.", fx=dict(weight={"seven": 1}, pot=1.5))),
+    ("gambler", dict(emoji="🃏", name="Zocker", needs=["dice", "cookie"],
+                     desc="+1 Risiko-Versuch und +8 % Gewinnchance beim Risiko.", fx=dict(gambles=1, gamble_odds=0.08))),
+    ("banker", dict(emoji="🏦", name="Bankier", needs=["piggy", "vault", "pouch"],
+                    desc="+10 % Zinsen und Zins-Obergrenze +60.", fx=dict(interest=0.10, interest_cap=60))),
+    ("smallfry", dict(emoji="🎣", name="Kleinvieh", needs=["fishes", "coin", "pouch"],
+                      desc="+3 Münzen pro Dreh und 3er-Linien zusätzlich ×1,2.", fx=dict(flat=3, lenmult={3: 1.2}))),
+    ("nightshade", dict(emoji="🌑", name="Nachtschatten", needs=["grave", "cat"],
+                        desc="Pechlinien zahlen noch mehr, Katzenleben-Chance +15 %.", fx=dict(skull_pay=1, save=0.15))),
+    ("royal", dict(emoji="🏰", name="Königshaus", needs=["crown", "glove"],
+                   desc="Alle Gewinne zusätzlich ×1,2 und +4 Münzen pro Dreh.", fx=dict(line=1.2, flat=4))),
+    ("circus", dict(emoji="🎪", name="Zauberzirkus", needs=["hat", "star"],
+                    desc="Noch mehr Joker ✨ und alle Gewinne ×1,15.", fx=dict(weight={"wild": 3}, line=1.15))),
+])
+
+
+def active_synergies(charms):
+    return [sid for sid, sy in SYNERGIES.items() if all(charms.get(c, 0) > 0 for c in sy["needs"])]
+
+
+# Bosse: jede BOSS_EVERY-te Runde, für alle am Tisch. Wer die Runde bezahlt, bekommt eine Boss-Truhe.
+BOSSES = OrderedDict([
+    ("glutton", dict(emoji="🐲", name="Der Gierhals", desc="Der Eintreiber will 50 % mehr.", fx=dict(debt=1.5))),
+    ("batking", dict(emoji="🦇", name="Der Jokerfresser", desc="Keine Joker ✨ – und alle Gewinne ×0,85.",
+                     fx=dict(weight={"wild": -999}, line=0.85))),
+    ("thief", dict(emoji="⌛", name="Die Zeitdiebin", desc="Höchstens 3 Drehs in dieser Runde.", fx=dict(), max_spins=3)),
+    ("bones", dict(emoji="☠️", name="Der Knochenkönig", desc="Viel mehr 💀 und doppelte Pechstrafen.",
+                   fx=dict(weight={"skull": 6}, skull_pen=2.0))),
+    ("chains", dict(emoji="🔗", name="Der Kettenmeister", desc="Kein Halten und kein Risiko in dieser Runde.",
+                    fx=dict(), no_hold=True, no_gamble=True)),
+])
+
 # Ereignisse: jede EVENT_EVERY-te Runde für alle am Tisch (werden im Shop davor angekündigt)
 EVENTS = OrderedDict([
     ("gold", dict(emoji="💰", name="Goldrausch", desc="Alle Gewinne ×1,5.", fx=dict(line=1.5))),
@@ -355,6 +399,8 @@ def compute_mods(charms, extra=None):
     for k in ADD_KEYS:
         m[k] = 0
     sources = [(CHARMS[cid]["fx"], n) for cid, n in charms.items() if cid in CHARMS]
+    for sid in active_synergies(charms):
+        sources.append((SYNERGIES[sid]["fx"], 1))
     for fx in (extra or []):
         sources.append((fx, 1))
     for fx, n in sources:
@@ -549,6 +595,8 @@ class Lobby:
         self.multi = False
         self.event = None          # Ereignis der laufenden Runde
         self.next_event = None     # im Shop angekündigtes Ereignis der nächsten Runde
+        self.boss = None
+        self.next_boss = None
         self.created = time.time()
 
     # -- Helfer -------------------------------------------------------------- #
@@ -571,9 +619,20 @@ class Lobby:
         return p
 
     # -- Skalierung & Effekte -------------------------------------------------- #
-    def mods_of(self, p, next_round=False):
+    def extra_fx(self, next_round=False):
         ev = self.next_event if next_round else self.event
-        return compute_mods(p.charms, [EVENTS[ev]["fx"]] if ev else None)
+        boss = self.next_boss if next_round else self.boss
+        out = []
+        if ev:
+            out.append(EVENTS[ev]["fx"])
+        if boss:
+            out.append(BOSSES[boss]["fx"])
+            if self.round + (1 if next_round else 0) >= BOSS_RAGE_FROM:
+                out.append(dict(debt=BOSS_RAGE_DEBT))
+        return out or None
+
+    def mods_of(self, p, next_round=False):
+        return compute_mods(p.charms, self.extra_fx(next_round))
 
     def due_of(self, p, round_no, mods, taxed=0, bribed=0):
         due = debt_for(round_no, mods) * (1.2 ** taxed) * (0.75 ** bribed)
@@ -607,6 +666,29 @@ class Lobby:
             return None
         e = EVENTS[ev]
         return dict(id=ev, emoji=e["emoji"], name=e["name"], desc=e["desc"])
+
+    def boss_view(self, bid, round_no):
+        if not bid:
+            return None
+        b = BOSSES[bid]
+        desc = b["desc"]
+        if round_no >= BOSS_RAGE_FROM:
+            desc += " RAGE: Schulden zusätzlich +%d %%." % round((BOSS_RAGE_DEBT - 1) * 100)
+        return dict(id=bid, emoji=b["emoji"], name=b["name"], desc=desc, rage=round_no >= BOSS_RAGE_FROM)
+
+    def boss_chest(self, p):
+        """Belohnung für eine geschaffte Boss-Runde: ein epischer Glücksbringer gratis (sonst ein seltener, sonst Münzen)."""
+        want = ("epic", "rare")
+        for rar in want:
+            pool = [c for c, d in CHARMS.items() if d["rarity"] == rar and p.charms.get(c, 0) < d["max"]
+                    and not d["fx"].get("lives")]
+            if pool:
+                cid = RNG.choice(pool)
+                p.charms[cid] = p.charms.get(cid, 0) + 1
+                return dict(charm=cid)
+        coins = int(50 * self.scale())
+        p.coins += coins
+        return dict(coins=coins)
 
     # -- Beitritt ------------------------------------------------------------ #
     def add_player(self, key, name):
@@ -655,6 +737,8 @@ class Lobby:
         self.final = None
         self.event = None
         self.next_event = None
+        self.boss = None
+        self.next_boss = None
         self.log("info", "Die Grube öffnet! %d Runden – möge das Glück mit euch sein." % self.max_rounds)
         self.begin_shop(starter=True)
 
@@ -687,6 +771,9 @@ class Lobby:
         self.next_event = None
         if upcoming % EVENT_EVERY == 0 and upcoming <= self.max_rounds:
             self.next_event = RNG.choice(list(EVENTS))
+        self.next_boss = None
+        if upcoming % BOSS_EVERY == 0 and upcoming <= self.max_rounds:
+            self.next_boss = RNG.choice(list(BOSSES))
         for p in self.players.values():
             p.ready = not p.alive
             p.rerolls = 0
@@ -702,6 +789,10 @@ class Lobby:
         if self.next_event:
             e = EVENTS[self.next_event]
             self.log("event", "%s Nächste Runde: %s – %s" % (e["emoji"], e["name"], e["desc"]))
+        if self.next_boss:
+            b = BOSSES[self.next_boss]
+            self.log("boss", "%s BOSS nächste Runde: %s – %s Wer zahlt, bekommt eine Boss-Truhe!" % (
+                b["emoji"], b["name"], self.boss_view(self.next_boss, upcoming)["desc"]))
 
     def buy_charm(self, p, cid):
         if self.phase != "shop" or not p.alive:
@@ -830,17 +921,22 @@ class Lobby:
         self.grace_at = None
         self.event = self.next_event
         self.next_event = None
+        self.boss = self.next_boss
+        self.next_boss = None
+        rules = BOSSES[self.boss] if self.boss else {}
         most = 1
         for p in self.players.values():
             if not p.alive:
                 continue
             m = self.mods_of(p)
             p.spins_left = max(1, min(MAX_SPINS, BASE_SPINS + m["spins"]) - p.frost)
+            if rules.get("max_spins"):
+                p.spins_left = min(p.spins_left, rules["max_spins"])
             p.frost = 0
             p.chained = p.chain_next
             p.chain_next = False
-            p.holds_left = 0 if p.chained else BASE_HOLDS + m["holds"]
-            p.gambles_left = BASE_GAMBLES + m["gambles"]
+            p.holds_left = 0 if (p.chained or rules.get("no_hold")) else max(0, BASE_HOLDS + m["holds"])
+            p.gambles_left = 0 if rules.get("no_gamble") else max(0, BASE_GAMBLES + m["gambles"])
             p.gamble_pending = 0
             p.streak = 0
             p.spin_no = 0
@@ -860,10 +956,12 @@ class Lobby:
         if self.event:
             e = EVENTS[self.event]
             self.log("event", "%s EREIGNIS: %s – %s" % (e["emoji"], e["name"], e["desc"]))
+        if self.boss:
+            b = BOSSES[self.boss]
+            self.log("boss", "%s BOSS-RUNDE: %s – %s" % (b["emoji"], b["name"], self.boss_view(self.boss, self.round)["desc"]))
 
     def event_fx(self, next_round=False):
-        ev = self.next_event if next_round else self.event
-        return [EVENTS[ev]["fx"]] if ev else None
+        return self.extra_fx(next_round)
 
     def spin(self, p, holds=None, auto=False):
         if self.phase != "spin" or not p.alive:
@@ -977,9 +1075,17 @@ class Lobby:
                     bonus = min(cap, int(p.coins * m["interest"]))
                     p.coins += bonus
                 p.rounds_survived += 1
+                chest = self.boss_chest(p) if self.boss else None
                 rows.append(dict(name=p.name, key=p.key, due=due, paid=True, bonus=bonus, coins=p.coins,
-                                 lives=p.lives, out=False))
+                                 lives=p.lives, out=False, chest=chest))
                 self.log("paid", "✅ %s zahlt %d Münzen." % (p.name, due), p.name, due)
+                if chest:
+                    if chest.get("charm"):
+                        c = CHARMS[chest["charm"]]
+                        what = "%s %s" % (c["emoji"], c["name"])
+                    else:
+                        what = "%d Münzen" % chest["coins"]
+                    self.log("chest", "🎁 %s besiegt den Boss und findet in der Truhe: %s!" % (p.name, what), p.name)
             elif m["save"] > 0 and RNG.random() < m["save"]:
                 lost = p.coins
                 p.coins = PITY_COINS
@@ -1062,6 +1168,8 @@ class Lobby:
         self.pot = POT_START
         self.event = None
         self.next_event = None
+        self.boss = None
+        self.next_boss = None
         for k in [k for k, p in self.players.items() if p.quit]:
             del self.players[k]
             PLAYER_LOBBY.pop(k, None)
@@ -1180,6 +1288,9 @@ def catalog():
         charms=[dict(id=c, **{k: v for k, v in d.items() if k != "fx"}) for c, d in CHARMS.items()],
         sabotage=[dict(id=s, **d) for s, d in SABOTAGE.items()],
         events=[dict(id=e, **{k: v for k, v in d.items() if k != "fx"}) for e, d in EVENTS.items()],
+        bosses=[dict(id=b, emoji=d["emoji"], name=d["name"], desc=d["desc"]) for b, d in BOSSES.items()],
+        synergies=[dict(id=y, emoji=d["emoji"], name=d["name"], desc=d["desc"], needs=d["needs"]) for y, d in SYNERGIES.items()],
+        boss_every=BOSS_EVERY, boss_rage_from=BOSS_RAGE_FROM,
         rarities=list(RARITY_ORDER), legendary_from=LEGENDARY_FROM, event_every=EVENT_EVERY,
         price_growth=PRICE_GROWTH,
         emotes=list(EMOTES),
@@ -1200,6 +1311,7 @@ def player_view(lobby, p, now, me=False):
         emote=(p.emote if now - p.emote_at < 4 else None), emote_at=p.emote_at, mirrors=p.mirrors,
         level=level_of(DB["players"].get(p.key, {}).get("ruhm", 0)),
         cursed=p.cursed, out_round=p.out_round, chained=p.chained, taxed=p.taxed,
+        synergies=active_synergies(p.charms),
         marked=dict(frost=p.frost, curse=p.curse_next, tax=p.tax_next, chain=p.chain_next),
     )
     if me:
@@ -1234,6 +1346,7 @@ def lobby_view(lobby, key):
         grace=(lobby.grace_at is not None and lobby.phase == "spin"),
         due_base=debt_for(max(1, lobby.round), compute_mods({}, lobby.event_fx())),
         event=lobby.event_view(lobby.event), next_event=lobby.event_view(lobby.next_event),
+        boss=lobby.boss_view(lobby.boss, lobby.round), next_boss=lobby.boss_view(lobby.next_boss, lobby.round + 1),
         price_scale=round(lobby.scale(), 2), offer_rarity=rarity_weights(lobby.round),
         multi=lobby.multi,
         players=[player_view(lobby, p, now) for p in lobby.players.values()],

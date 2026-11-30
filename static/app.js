@@ -158,8 +158,28 @@
   const avatar = (name, size) => el("div", { class: "avatar", style: { background: "hsl(" + hue(name) + " 85% 65%)", width: (size || 40) + "px", height: (size || 40) + "px" } }, (name || "?")[0].toUpperCase());
   const RAR = { common: "Gewöhnlich", rare: "Selten", epic: "Episch", legendary: "Legendär" };
   const pct = (x) => String(Math.round(x * 100) / 100).replace(".", ",");
-  const eventBox = (ev, label) => ev && el("div", { class: "event-box" }, el("span", { class: "ev-ico" }, ev.emoji),
+  const eventBox = (ev, label, boss) => ev && el("div", { class: ["event-box", boss && "boss"] }, el("span", { class: "ev-ico" }, ev.emoji),
     el("div", null, el("small", null, label), el("b", null, ev.name), el("span", null, ev.desc)));
+  /* Synergie-Stand eines Glücksbringers aus Sicht des Spielers: welche Sets er vervollständigt oder voranbringt */
+  function synergyHints(cid, charms) {
+    const out = [];
+    for (const sy of (S.cat.synergies || [])) {
+      if (!sy.needs.includes(cid)) continue;
+      const have = sy.needs.filter((c) => (charms[c] || 0) > 0).length;
+      if (have === sy.needs.length) continue;
+      const after = have + ((charms[cid] || 0) > 0 ? 0 : 1);
+      out.push({ sy, have: after, total: sy.needs.length, done: after === sy.needs.length });
+    }
+    return out.sort((a, b) => (b.done - a.done) || (b.have - a.have));
+  }
+  function synergyChips(me) {
+    const act = me.synergies || [];
+    if (!act.length || !S.cat.synergies) return null;
+    return el("div", { class: "syn-row" }, act.map((id) => {
+      const sy = S.cat.synergies.find((x) => x.id === id);
+      return sy && el("span", { class: "syn-chip", title: sy.desc }, sy.emoji + " " + sy.name);
+    }));
+  }
 
   /* ---------- Ansichten ---------- */
   const VIEWS = ["auth", "menu", "room", "game"];
@@ -337,6 +357,12 @@
           el("li", null, "Alle Preise im Schwarzmarkt steigen jede Runde um " + Math.round((cat.price_growth - 1) * 100) + " % – und jede weitere Kopie desselben Glücksbringers kostet zusätzlich mehr."),
           el("li", null, "Später tauchen seltene und epische Glücksbringer häufiger auf, ab Runde " + cat.legendary_from + " auch ", el("b", null, "legendäre 👑"), ". Ab Runde 6 gibt es 5 Angebote."),
           el("li", null, "Der Jackpot-Topf und die Beute des Taschendiebs wachsen mit.")),
+        el("h4", null, "BOSS-RUNDEN (jede " + cat.boss_every + ". Runde)"),
+        el("p", null, "Ein Boss-Eintreiber mit eigener Regel. Wer die Runde bezahlt, bekommt eine Boss-Truhe mit einem epischen Glücksbringer gratis. Ab Runde " + cat.boss_rage_from + " sind Bosse in Rage: Schulden zusätzlich +30 %."),
+        el("ul", null, cat.bosses.map((b) => el("li", null, b.emoji + " ", el("b", null, b.name), ": " + b.desc))),
+        el("h4", null, "SYNERGIEN"),
+        el("p", null, "Besitzt du alle Glücksbringer eines Sets, gibt es den Bonus zusätzlich. Im Shop zeigt 🧩, wie weit du bist."),
+        el("ul", null, cat.synergies.map((y) => el("li", null, y.emoji + " ", el("b", null, y.name), " (" + y.needs.map((c) => CHARM[c] ? CHARM[c].emoji : c).join(" + ") + "): " + y.desc))),
         el("h4", null, "EREIGNISSE (jede " + cat.event_every + ". Runde)"),
         el("ul", null, cat.events.map((e) => el("li", null, e.emoji + " ", el("b", null, e.name), ": " + e.desc))),
         el("h4", null, "ALLE GLÜCKSBRINGER (" + cat.charms.length + ")"),
@@ -406,6 +432,7 @@
     for (const ev of evs) {
       if (ev.id <= S.lastEvent) continue;
       const mine = !!me && ev.who === me, aimed = !!me && ev.txt.includes(me) && !mine && ["steal", "frost", "curse"].includes(ev.k);
+      if (ev.k === "chest" && mine) { toast(ev.txt, "gold", 5000); sfx.fanfare(); fx.confetti(1); }
       if (ev.k === "jackpot") { toast(ev.txt, "gold", 5000); if (!mine) { fx.confetti(2); sfx.jackpot(); } }
       else if (ev.k === "big" && !mine) { toast(ev.txt, "gold"); sfx.win(1); }
       else if (["steal", "frost", "curse", "mirror"].includes(ev.k)) {
@@ -670,7 +697,8 @@
     const due = st.phase === "shop" ? me.due_next : me.due;
     M.hud.replaceChildren(
       el("div", { class: "round-tag" }, "RUNDE " + Math.max(1, st.round) + "/" + st.max_rounds, el("small", null, st.phase === "spin" ? "DREHEN" : st.phase === "shop" ? "SCHWARZMARKT" : st.phase === "collect" ? "EINTREIBER" : "ENDE"),
-        st.event && st.phase !== "shop" && el("small", { class: "ev-tag", title: st.event.desc }, st.event.emoji + " " + st.event.name)),
+        st.event && st.phase !== "shop" && el("small", { class: "ev-tag", title: st.event.desc }, st.event.emoji + " " + st.event.name),
+        st.boss && st.phase !== "shop" && el("small", { class: "ev-tag boss", title: st.boss.desc }, st.boss.emoji + " BOSS")),
       el("div", { class: "debt" }, el("div", { class: "label" }, el("span", null, "🪙 ", el("span", { class: "js-coins" }, fmt(S.dispCoins))), el("em", null, "💀 " + label + " " + fmt(due) + " 🪙")),
         el("div", { class: ["bar", S.dispCoins >= me.due && "ok"] }, el("i", { style: { width: Math.min(100, (S.dispCoins / Math.max(1, me.due)) * 100) + "%" } }))),
       el("div", { class: "hud-right" }, hearts, el("div", { class: "timer js-timer" }, "–")));
@@ -709,13 +737,14 @@
       if (me.chained) bits.push("⛓️ angekettet: kein Halten");
       if (me.taxed) bits.push("📜 Steuerprüfer: +" + Math.round((Math.pow(1.2, me.taxed) - 1) * 100) + " % Schulden");
       if (me.bribed) bits.push("🤝 bestochen: −" + Math.round((1 - Math.pow(0.75, me.bribed)) * 100) + " % Schulden");
+      if (st.boss) bits.push(st.boss.emoji + " BOSS " + st.boss.name + ": " + st.boss.desc);
       if (st.event) bits.push(st.event.emoji + " " + st.event.name + ": " + st.event.desc);
       if (st.me.streak > 0) bits.push("🔥 Serie " + st.me.streak);
       if (bits.length) c.append(el("p", { class: "hint" }, bits.join(" · ")));
     } else if (st.phase === "collect") {
       c.append(el("p", { class: "hint" }, "Der Eintreiber ist da …"));
     }
-    c.append(inventory(me), emoteBar());
+    c.append(inventory(me), synergyChips(me) || "", emoteBar());
   }
 
   async function doGamble() {
@@ -825,9 +854,11 @@
     }
     const offers = me.offers.map((o) => {
       const c = CHARM[o.id], owned = me.charms[o.id] || 0, can = me.coins >= o.price && !(st.starter && me.ready);
-      return el("div", { class: ["offer", c.rarity] },
+      return el("div", { class: ["offer", c.rarity, synergyHints(o.id, me.charms || {}).some((h) => h.done) && "syn-ready"] },
         el("div", { class: "rar" }, RAR[c.rarity]), el("div", { class: "big-ico" }, c.emoji), el("h4", null, c.name), el("p", null, c.desc),
         owned > 0 && el("div", { class: "muted small" }, "Du hast schon " + owned + "×"),
+        synergyHints(o.id, me.charms || {}).slice(0, 2).map((h) => el("div", { class: ["syn-hint", h.done && "done"], title: h.sy.desc },
+          h.done ? "✨ Vervollständigt " + h.sy.emoji + " " + h.sy.name + "!" : "🧩 " + h.sy.emoji + " " + h.sy.name + " " + h.have + "/" + h.total)),
         el("button", { class: ["btn", st.starter ? "btn-lime" : "btn-gold"], type: "button", disabled: !can, onclick: async () => { const r = await call("buy", { id: o.id }); if (r) { sfx.buy(); fx.coins(innerWidth / 2, innerHeight / 2, 10, c.emoji); } } },
           st.starter ? "Wählen (gratis)" : "Kaufen · " + fmt(o.price) + " 🪙"));
     });
@@ -846,13 +877,14 @@
       el("div", { class: "shop-head" }, el("div", { class: "chip" }, "🪙 ", el("b", null, fmt(me.coins))), el("div", { class: "chip" }, "❤️ " + me.lives),
         !st.starter && el("div", { class: ["chip", st.price_scale >= 2 && "hot"], title: "Preise steigen jede Runde um " + Math.round((S.cat.price_growth - 1) * 100) + " %" }, "📈 Preise ×" + pct(st.price_scale)),
         el("div", { class: "chip" }, "⏱ ", el("span", { class: "js-timer" }, "–"))),
+      !st.starter && eventBox(st.next_boss, "NÄCHSTE RUNDE: BOSS – WER ZAHLT, BEKOMMT EINE TRUHE 🎁", true),
       !st.starter && eventBox(st.next_event, "NÄCHSTE RUNDE: EREIGNIS"),
       !st.starter && st.round === S.cat.legendary_from && el("p", { class: "hint legend-hint" }, "👑 Ab jetzt können legendäre Glücksbringer auftauchen!"),
       el("div", { class: "offers" }, offers.length ? offers : el("p", { class: "muted" }, "Keine Angebote mehr.")),
       !st.starter && el("div", { class: "row", style: { marginTop: "12px" } }, el("button", { class: "btn btn-ghost", type: "button", disabled: me.coins < me.reroll_cost, onclick: () => call("reroll") }, "🔄 Neu mischen · " + me.reroll_cost + " 🪙")),
       sab.length > 0 && el("div", { class: "sec-title red" }, "SABOTAGE & SCHUTZ (noch " + me.sabos_left + " diese Runde)"),
       sab.length > 0 && el("div", { class: "sab" }, sab),
-      el("div", { class: "sec-title" }, "DEINE GLÜCKSBRINGER" + (!st.starter && Object.keys(me.charms || {}).length ? " – VERKAUFEN BRINGT 40 % DES AKTUELLEN PREISES" : "")), inventory(me, !st.starter),
+      el("div", { class: "sec-title" }, "DEINE GLÜCKSBRINGER" + (!st.starter && Object.keys(me.charms || {}).length ? " – VERKAUFEN BRINGT 40 % DES AKTUELLEN PREISES" : "")), inventory(me, !st.starter), synergyChips(me),
       el("div", { class: "readyrow" },
         el("button", { class: "btn btn-lime", type: "button", disabled: me.ready || (st.starter && !me.ready), onclick: () => call("ready") }, me.ready ? "Warte auf die anderen …" : "Bereit – weiter ➜"), rdy),
       el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { class: "btn btn-ghost btn-small", type: "button", onclick: openHelp }, "Regeln")));
@@ -867,7 +899,7 @@
       el("div", { class: "demand" }, "Runde " + r.round + ": " + fmt(r.due) + " 🪙"),
       el("div", { class: "pay-list" }, r.rows.map((x, i) => el("div", { class: ["pay", x.paid ? "ok" : "no"], style: { animationDelay: (0.5 + i * 0.5) + "s" } },
         avatar(x.name, 34), el("div", null, el("b", null, x.name), el("div", { class: "muted small" }, "zahlt " + fmt(x.due) + " 🪙" + (x.bonus ? " · +" + x.bonus + " Zinsen 🐷" : ""))),
-        el("div", { class: "st stamp" }, x.paid ? "✅ bezahlt" : x.saved ? "🐈‍⬛ gerettet" : x.out ? "☠️ ausgeschieden" : "💔 −1 Leben")))),
+        el("div", { class: "st stamp" }, x.paid ? (x.chest ? "✅ 🎁 " + (x.chest.charm ? CHARM[x.chest.charm].emoji + " " + CHARM[x.chest.charm].name : "+" + fmt(x.chest.coins) + " 🪙") : "✅ bezahlt") : x.saved ? "🐈‍⬛ gerettet" : x.out ? "☠️ ausgeschieden" : "💔 −1 Leben")))),
       el("p", { class: "ov-sub", style: { marginTop: "16px" } }, "Weiter in ", el("span", { class: "js-timer" }, "–")));
   }
 

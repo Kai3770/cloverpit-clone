@@ -24,6 +24,11 @@ Dann `http://localhost:5000` öffnen. Freunde im selben WLAN: die Adresse, die b
   desselben Glücksbringers kostet +45 %. Die Rabattmarke 🏷️ senkt die Preise.
 - Je später die Runde, desto häufiger erscheinen seltene, epische und legendäre Glücksbringer; ab Runde 6 gibt es 5 Angebote.
 - Jackpot-Topf, Zins-Obergrenze und die Beute des Taschendiebs wachsen mit.
+- **Boss-Runden:** jede 5. Runde ein Boss-Eintreiber mit eigener Regel (Gierhals, Jokerfresser, Zeitdiebin,
+  Knochenkönig, Kettenmeister). Wer zahlt, bekommt eine Boss-Truhe mit einem epischen Glücksbringer.
+  Ab Runde 10 sind Bosse in Rage (+30 % Schulden).
+- **Synergien:** 10 Sets (z. B. 🍒 Kirschkorb + 🍋 Zitronenpresse + 🥗 Obstsalat = Obstplantage). Wer ein Set komplett hat,
+  bekommt einen Extra-Bonus; im Shop zeigt 🧩, wie weit du bist.
 - **Ereignisse:** jede 3. Runde für alle (Goldrausch, Pestnacht, Spendierlaune, Flaute, Maskenball, Gnadenfrist, Gier) –
   wird schon im Shop davor angekündigt.
 - Letzter Überlebender gewinnt. Allein spielen geht auch (Solo-Modus).
