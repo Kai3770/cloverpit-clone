@@ -95,36 +95,59 @@
     };
   })();
 
-  /* ---------- Partikel ---------- */
+  /* ---------- Partikel ----------
+     Feste Obergrenze, Emojis als vorgerenderte Bilder (fillText pro Bild ist sehr langsam),
+     Canvas höchstens mit 1,5-facher Pixeldichte. Bei ruckelnden Bildern halbiert sich das Budget automatisch. */
   const fx = (() => {
     const cv = $("#fx"), ctx = cv.getContext("2d");
-    let parts = [], raf = null, dpr = 1;
-    function size() { dpr = window.devicePixelRatio || 1; cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mobile = Math.min(innerWidth, innerHeight) < 700;
+    let budget = reduced ? 25 : mobile ? 70 : 120;
+    let parts = [], raf = null, dpr = 1, lastT = 0, slow = 0;
+    function size() { dpr = Math.min(1.5, window.devicePixelRatio || 1); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
     window.addEventListener("resize", size); size();
     const colors = ["#ff3ea5", "#ffd23f", "#2de2e6", "#7cff6b", "#8b5cf6", "#ff7a59"];
-    function loop() {
-      ctx.clearRect(0, 0, innerWidth, innerHeight);
+    const sprites = {};
+    function sprite(emoji) {
+      if (sprites[emoji]) return sprites[emoji];
+      const c = document.createElement("canvas"); c.width = c.height = 48;
+      const g = c.getContext("2d"); g.font = "38px serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(emoji, 24, 27);
+      return (sprites[emoji] = c);
+    }
+    function loop(t) {
+      if (lastT && t - lastT > 34 && ++slow > 20 && budget > 30) { budget = Math.max(30, budget >> 1); slow = 0; parts.length = Math.min(parts.length, budget); }
+      lastT = t;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
       parts = parts.filter((p) => p.life > 0 && p.y < innerHeight + 40);
       for (const p of parts) {
         p.vy += p.g; p.x += p.vx; p.y += p.vy; p.rot += p.vr; p.life -= 1;
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.min(1, p.life / 25);
-        if (p.emoji) { ctx.font = p.s + "px serif"; ctx.textAlign = "center"; ctx.fillText(p.emoji, 0, 0); }
+        const cs = Math.cos(p.rot) * dpr, sn = Math.sin(p.rot) * dpr;
+        ctx.setTransform(cs, sn, -sn, cs, p.x * dpr, p.y * dpr);
+        ctx.globalAlpha = Math.min(1, p.life / 25);
+        if (p.img) ctx.drawImage(p.img, -p.s / 2, -p.s / 2, p.s, p.s);
         else { ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
       raf = parts.length ? requestAnimationFrame(loop) : null;
-      if (!raf) ctx.clearRect(0, 0, innerWidth, innerHeight);
+      if (!raf) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); lastT = 0; }
     }
     const kick = () => { if (!raf) raf = requestAnimationFrame(loop); };
+    const room = (n) => Math.max(0, Math.min(n, budget - parts.length));
     return {
       confetti(power = 1) {
-        for (let i = 0; i < 50 * power; i++) parts.push({ x: Math.random() * innerWidth, y: -20 - Math.random() * 120, vx: (Math.random() - 0.5) * 4, vy: Math.random() * 2, g: 0.12, s: 8 + Math.random() * 8, c: colors[i % colors.length], rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, life: 140 + Math.random() * 60 });
+        const n = room(Math.round(budget * Math.min(1, 0.3 + 0.2 * power)));
+        for (let i = 0; i < n; i++) parts.push({ x: Math.random() * innerWidth, y: -20 - Math.random() * 120, vx: (Math.random() - 0.5) * 4, vy: Math.random() * 2, g: 0.12, s: 8 + Math.random() * 8, c: colors[i % colors.length], rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, life: 120 + Math.random() * 50 });
         kick();
       },
       coins(x, y, n = 14, emoji = "🪙") {
-        for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.8, sp = 5 + Math.random() * 7; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 0.35, s: 20 + Math.random() * 12, emoji, rot: 0, vr: (Math.random() - 0.5) * 0.3, life: 90 }); }
+        const img = sprite(emoji);
+        n = room(Math.min(n, 20));
+        for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.8, sp = 5 + Math.random() * 7; parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 0.35, s: 22 + Math.random() * 10, img, rot: 0, vr: (Math.random() - 0.5) * 0.3, life: 80 }); }
         kick();
       },
+      get count() { return parts.length; },
+      get budget() { return budget; },
     };
   })();
 
@@ -383,7 +406,7 @@
     for (const ev of evs) {
       if (ev.id <= S.lastEvent) continue;
       const mine = !!me && ev.who === me, aimed = !!me && ev.txt.includes(me) && !mine && ["steal", "frost", "curse"].includes(ev.k);
-      if (ev.k === "jackpot") { toast(ev.txt, "gold", 5000); fx.confetti(3); if (!mine) sfx.jackpot(); }
+      if (ev.k === "jackpot") { toast(ev.txt, "gold", 5000); if (!mine) { fx.confetti(2); sfx.jackpot(); } }
       else if (ev.k === "big" && !mine) { toast(ev.txt, "gold"); sfx.win(1); }
       else if (["steal", "frost", "curse", "mirror"].includes(ev.k)) {
         toast(ev.txt, aimed ? "bad" : "cyan", 4500);
